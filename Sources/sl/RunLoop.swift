@@ -149,6 +149,7 @@ public enum RunLoop {
                            driver: some FrameDriver) -> Int32 {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        note("app")
 
         // Classic contract: Ctrl+C is ignored unless -e asked for it.
         // With -e the disposition installed by main (the slot-releasing
@@ -175,7 +176,12 @@ public enum RunLoop {
 
         // One MainActor-isolated tick (Sendable, so the @Sendable timer
         // block can capture it): returns false once the run is over.
+        var firstFrameNoted = false
         let step: @MainActor () -> Bool = {
+            if !firstFrameNoted {
+                firstFrameNoted = true
+                note("first-frame")
+            }
             let t = Date().timeIntervalSince(start)
             let reason: ExitReason?
             if Date() > hardStop {
@@ -204,6 +210,7 @@ public enum RunLoop {
         // Vsync pacing first; the Timer is the fallback when no display
         // link can be created (FramePacing owns the decision).
         let clock = DisplayClock(step: step)
+        note("pacer")
         switch FramePacing.source(displayLinkAvailable: clock != nil) {
         case .displayLink:
             app.run()

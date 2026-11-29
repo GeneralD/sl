@@ -69,13 +69,16 @@ public final class SceneKitRenderer: Renderer {
     /// `model` is a locomotive asset already normalized by
     /// `ModelAsset.loadTrain`; when absent the bundled default (or a
     /// `spec.model` path) is re-loaded defensively — `sl` preflights
-    /// the load so a bad path exits 2 before the window opens.
+    /// the load so a bad path exits 2 before the window opens. `cars`
+    /// is `sl`'s prefetched consist; absent, the bundled cars load
+    /// defensively the same way.
     ///
     /// `laneHeight` is the strip's height in points: the lane grew to
     /// ~60% of screen height, so the whole scene scales by
     /// `laneHeight / referenceLaneHeight` on top of `--scale`/`-l`.
     public init(spec: RunSpec, stripWidth: CGFloat,
                 model: ModelAsset.Loaded? = nil,
+                cars: [ModelConsist.Car]? = nil,
                 dock: [DockZone] = [],
                 laneHeight: CGFloat = OverlayGeometry.referenceLaneHeight) {
         precondition(laneHeight > 0)
@@ -110,11 +113,19 @@ public final class SceneKitRenderer: Renderer {
         // Couple the bundled tender/coaches (real proportions, lengths
         // feed the trajectory); a missing consist renders no cars —
         // `sl` preflights it so a real run exits 2 before this point.
+        // `sl` also hands its prefetched consist in via `cars` so the
+        // bundled assets parse once per run, not twice (issue #106);
+        // nil falls back to a defensive load (the checks' path).
         let carsLength: CGFloat
-        if loaded != nil, carCount > 0,
-           let consist = ModelConsist.load(carCount: carCount) {
-            modelCars = consist
-            carsLength = ModelConsist.chainLength(cars: consist) * carScale
+        if loaded != nil, carCount > 0 {
+            let consist = cars ?? Self.loadConsist(spec: spec, loco: loaded)
+            if let consist {
+                modelCars = consist
+                carsLength = ModelConsist.chainLength(
+                    cars: consist) * carScale
+            } else {
+                carsLength = 0
+            }
         } else {
             carsLength = 0
         }
@@ -148,6 +159,20 @@ public final class SceneKitRenderer: Renderer {
         return try? ModelAsset.loadTrain(
             at: resolved,
             targetHeight: ModelAsset.locomotiveDesignHeight)
+    }
+
+    /// Defensive consist load — the path checks take when no prefetched
+    /// `cars` arrive. When the loaded model IS the bundled loco its raw
+    /// size doubles as the consist's proportion reference, saving the
+    /// `loco.usdz` reference parse (issue #106).
+    @MainActor
+    private static func loadConsist(spec: RunSpec,
+                                    loco: ModelAsset.Loaded?
+    ) -> [ModelConsist.Car]? {
+        let bundled = spec.model == nil || spec.model == "loco"
+        return ModelConsist.load(
+            carCount: spec.cars,
+            locoSize: bundled ? loco?.sourceSize : nil)
     }
 
     public func makeView(in frame: NSRect, spec: RunSpec) -> NSView {
@@ -299,7 +324,8 @@ public final class SceneKitRenderer: Renderer {
     /// per-frame strobe simply overrides the colors again while it
     /// runs.
     private func applyLivery(_ livery: RunSpec.Livery, to scene: SCNScene) {
-        var cache: [ObjectIdentifier: CGImage] = [:]
+        var cache: [AnyHashable: CGImage] = [:]
+        var failed = Set<AnyHashable>()
         for material in locoMaterials {
             guard let contents = material.diffuse.contents
             else { continue }
@@ -308,11 +334,20 @@ public final class SceneKitRenderer: Renderer {
                    livery.matte {
                     mattify(material)
                 }
-            } else if let object = contents as? AnyObject {
-                let key = ObjectIdentifier(object)
-                if cache[key] == nil,
-                   let input = ciImage(of: contents) {
-                    cache[key] = resprayed(input, to: livery)
+            } else if let key = Self.cacheKey(of: contents),
+                      !failed.contains(key) {
+                // Respray once per atlas, not per material: USDZ hands
+                // every material its own URL struct for the SAME atlas,
+                // so an object-identity key re-rendered the texture per
+                // material — ~0.4s of CI work per coupled car (issue
+                // #106). URLs key by value, images by identity.
+                if cache[key] == nil {
+                    if let input = ciImage(of: contents),
+                       let atlas = resprayed(input, to: livery) {
+                        cache[key] = atlas
+                    } else {
+                        failed.insert(key)
+                    }
                 }
                 if let atlas = cache[key] {
                     material.diffuse.contents = atlas
@@ -321,6 +356,16 @@ public final class SceneKitRenderer: Renderer {
             }
         }
         if livery.matte { stageMatteLighting(in: scene) }
+    }
+
+    /// Cache key for a material's diffuse contents: `URL` by value
+    /// (every material sharing the atlas hits one entry), any other
+    /// object by identity. Value types that bridge to a fresh object
+    /// per material — strings, data — return nil and skip the respray
+    /// like the identity-keyed version did.
+    private static func cacheKey(of contents: Any) -> AnyHashable? {
+        if let url = contents as? URL { return AnyHashable(url) }
+        return (contents as? AnyObject).map { AnyHashable(ObjectIdentifier($0)) }
     }
 
     /// Matte-black dimensionality: a near-black body loses its diffuse

@@ -45,40 +45,69 @@ public enum ModelConsist {
     /// directory, or nil when the assets cannot be resolved or
     /// parsed — `sl` treats that as the same usage error as a bad
     /// `--model` (exit 2) rather than running a partial consist.
+    ///
+    /// `locoSize` lets a caller that already parsed the bundled loco
+    /// pass its raw bounding box (e.g. `Loaded.sourceSize`) so the
+    /// reference parse is skipped; nil resolves `loco.usdz` itself.
     @MainActor
-    public static func load(carCount n: Int) -> [Car]? {
-        load(carCount: n) { modelAssetURL(named: $0)?.path }
+    public static func load(carCount n: Int,
+                            locoSize: CGSize? = nil) -> [Car]? {
+        load(carCount: n, locoSize: locoSize) {
+            modelAssetURL(named: $0)?.path
+        }
     }
 
     /// `resolve` maps an asset file name to a filesystem path — the
     /// seam checks use to point the consist at fixture scenes.
+    ///
+    /// Each distinct asset path is parsed once and cloned per coupling
+    /// (issue #106): a USDZ parse costs ~150–250 ms, so the previous
+    /// sourceSize+loadTrain double-parse per car — plus a per-coach
+    /// re-parse — dominated startup.
     @MainActor
     public static func load(carCount n: Int,
+                            locoSize: CGSize? = nil,
                             resolve: (String) -> String?) -> [Car]? {
-        guard let reference = locoReferenceSize(resolve: resolve)
+        guard let reference = locoSize ?? locoReferenceSize(resolve: resolve),
+              reference.width > 0, reference.height > 0
         else { return nil }
         let designLocoHeight = ModelAsset.locomotiveDesignHeight
         let locoDesignWidth = designLocoHeight
             * reference.width / reference.height
         let maxCarLength = locoDesignWidth * maxCarLengthFactor
+        var parsed: [String: ModelAsset.Loaded] = [:]
         var cars: [Car] = []
         var coach = 0
         for name in assetNames(carCount: n) {
-            guard let path = resolve(name),
-                  let raw = try? ModelAsset.sourceSize(at: path),
-                  raw.width > 0, raw.height > 0,
-                  let loaded = try? ModelAsset.loadTrain(
-                      at: path,
-                      targetHeight: designLocoHeight
-                          * raw.height / reference.height)
-            else { return nil }
+            guard let path = resolve(name) else { return nil }
+            if parsed[path] == nil {
+                // Normalize to the design loco height; the real
+                // proportion lands via the per-car factor below —
+                // target = designLocoHeight·rawH/refH folds into a
+                // uniform ×rawH/refH rescale of the wrapper.
+                guard let loaded = try? ModelAsset.loadTrain(
+                    at: path, targetHeight: designLocoHeight)
+                else { return nil }
+                parsed[path] = loaded
+            }
+            guard let base = parsed[path] else { return nil }
+            let factor = base.sourceSize.height / reference.height
+            // Always clone — the cached node must stay pristine for
+            // later couplings of the same asset (repeated coaches).
+            let node = base.node.clone()
+            let scaled = CGFloat(node.scale.x) * factor
+            node.scale = SCNVector3(scaled, scaled, scaled)
             if name == "tender.usdz" {
-                loaded.node.name = "model-tender"
+                node.name = "model-tender"
             } else {
                 coach += 1
-                loaded.node.name = "model-coach-\(coach)"
+                node.name = "model-coach-\(coach)"
             }
-            cars.append(lengthCapped(loaded, maxLength: maxCarLength))
+            cars.append(lengthCapped(Car(
+                node: node,
+                size: CGSize(width: base.size.width * factor,
+                             height: base.size.height * factor)),
+                maxLength: maxCarLength))
         }
         return cars
     }
@@ -86,20 +115,17 @@ public enum ModelConsist {
     /// Squashes a car's x axis when its design length exceeds
     /// `maxLength`, keeping height and proportions — the node pivot
     /// stays centered, so only `scale.x` and the reported width move.
-    private static func lengthCapped(
-        _ loaded: ModelAsset.Loaded, maxLength: CGFloat
+    private static func lengthCapped(_ car: Car, maxLength: CGFloat
     ) -> Car {
-        let factor = min(1, maxLength / loaded.size.width)
-        guard factor < 1 else {
-            return Car(node: loaded.node, size: loaded.size)
-        }
-        var scale = loaded.node.scale
+        let factor = min(1, maxLength / car.size.width)
+        guard factor < 1 else { return car }
+        var scale = car.node.scale
         scale.x *= factor
-        loaded.node.scale = scale
+        car.node.scale = scale
         return Car(
-            node: loaded.node,
-            size: CGSize(width: loaded.size.width * factor,
-                         height: loaded.size.height))
+            node: car.node,
+            size: CGSize(width: car.size.width * factor,
+                         height: car.size.height))
     }
 
     /// Design-space length the chain adds behind the loco's rear

@@ -181,6 +181,18 @@ public enum OverlayGeometry {
         return ppid
     }
 
+    /// This process's bsd start time in epoch seconds — the t0
+    /// `SL_PROFILE` marks total against (issue #106).
+    public static func processStartTime() -> TimeInterval? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, &info, size)
+            == size
+        else { return nil }
+        return TimeInterval(info.pbi_start_tvsec)
+            + TimeInterval(info.pbi_start_tvusec) / 1_000_000
+    }
+
     /// The foreground tmux client's PID. Panes hang off the *server*,
     /// so inside tmux the ancestor walk dies there; the client is the
     /// terminal app's child and keeps a walkable chain.
