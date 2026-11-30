@@ -1,3 +1,4 @@
+import Foundation
 import SLCore
 import SLTestKit
 
@@ -223,5 +224,17 @@ public let slVersionChecks: [Check] = [
         let parts = SLVersion.current.split(separator: ".")
         try expectEqual(parts.count, 3)
         try expect(parts.allSatisfy { $0.allSatisfy(\.isNumber) })
+    },
+    Check("when the version ships it matches the VERSION file") {
+        // #filePath is <root>/Sources/slChecks/RunSpecChecks.swift at
+        // compile time; VERSION sits at the repository root.
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // slChecks
+            .deletingLastPathComponent() // Sources
+            .deletingLastPathComponent() // root
+            .appendingPathComponent("VERSION")
+        let version = try String(contentsOf: url, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        try expectEqual(SLVersion.current, version)
     },
 ]

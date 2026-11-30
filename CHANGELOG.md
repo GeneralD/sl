@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 — 2026-11-30
+
+Fix release: `sl -v` reports the shipped version again — the hardcoded
+`SLVersion.current` was left at 0.1.0 while `VERSION` moved. A new
+slChecks parity check keeps the two version strings in sync so they
+cannot drift apart on the next release.
+
 ## 0.2.0 — 2026-11-30
 
 A real locomotive replaces the procedural one — a bundled CC0 USDZ
