@@ -34,7 +34,7 @@ man -M /tmp/sl-dest/usr/local/share/man sl
 
 ## Homebrew
 
-`sl3d` ships via the [`GeneralD/tap`](https://github.com/GeneralD/tap) tap:
+`sl3d` ships via the [`GeneralD/homebrew-tap`](https://github.com/GeneralD/homebrew-tap) tap:
 
 ```sh
 brew install GeneralD/tap/sl3d
