@@ -21,6 +21,11 @@ public enum ModelAsset {
         public let node: SCNNode
         /// Normalized bounding-box size in scene units (== points).
         public let size: CGSize
+        /// Bounding-box size in the file's own units, read off the
+        /// parsed scene — the consist's proportion math needs it, and
+        /// carrying it here saves a second `SCNScene(url:)` parse of
+        /// the same asset (issue #106).
+        public let sourceSize: CGSize
     }
 
     public enum LoadError: Error, Equatable, CustomStringConvertible {
@@ -48,6 +53,15 @@ public enum ModelAsset {
     @MainActor
     public static func loadTrain(at path: String,
                                  targetHeight: CGFloat) throws -> Loaded {
+        try normalized(try parse(at: path), targetHeight: targetHeight)
+    }
+
+    /// Parse the scene file or throw `LoadError` — the single
+    /// `SCNScene(url:)` site. Callers needing the raw bounding box
+    /// (the consist's proportion math) read it off the returned scene
+    /// instead of paying a second parse of the same file (issue #106).
+    @MainActor
+    static func parse(at path: String) throws -> SCNScene {
         let url = URL(fileURLWithPath: path)
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw LoadError.missingFile
@@ -55,8 +69,10 @@ public enum ModelAsset {
         guard supportedExtensions.contains(url.pathExtension.lowercased()) else {
             throw LoadError.unsupportedFormat(url.pathExtension)
         }
-        return try normalized(try scene(at: url),
-                              targetHeight: targetHeight)
+        guard let scene = try? SCNScene(url: url, options: nil) else {
+            throw LoadError.unreadable
+        }
+        return scene
     }
 
     /// Raw bounding-box size of the asset at `path`, in the file's
@@ -64,14 +80,7 @@ public enum ModelAsset {
     /// bundled cars against. Same `LoadError`s as `loadTrain`.
     @MainActor
     public static func sourceSize(at path: String) throws -> CGSize {
-        let url = URL(fileURLWithPath: path)
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            throw LoadError.missingFile
-        }
-        guard supportedExtensions.contains(url.pathExtension.lowercased()) else {
-            throw LoadError.unsupportedFormat(url.pathExtension)
-        }
-        let box = try scene(at: url).rootNode.boundingBox
+        let box = try parse(at: path).rootNode.boundingBox
         let width = CGFloat(box.max.x - box.min.x)
         let height = CGFloat(box.max.y - box.min.y)
         guard width.isFinite, height.isFinite,
@@ -88,14 +97,6 @@ public enum ModelAsset {
         try sourceSize(at: path).height
     }
 
-    @MainActor
-    private static func scene(at url: URL) throws -> SCNScene {
-        guard let scene = try? SCNScene(url: url, options: nil) else {
-            throw LoadError.unreadable
-        }
-        return scene
-    }
-
     /// Wraps the scene's content in a `model-loco` node scaled so the
     /// bounding-box height equals `targetHeight` (normally
     /// `locomotiveDesignHeight`), with the box center on the node
@@ -104,8 +105,8 @@ public enum ModelAsset {
     /// the trajectory pose into it every frame), so the wrapper
     /// carries only scale.
     @MainActor
-    private static func normalized(_ scene: SCNScene,
-                                   targetHeight: CGFloat) throws -> Loaded {
+    static func normalized(_ scene: SCNScene,
+                           targetHeight: CGFloat) throws -> Loaded {
         let box = scene.rootNode.boundingBox
         let minX = CGFloat(box.min.x), maxX = CGFloat(box.max.x)
         let minY = CGFloat(box.min.y), maxY = CGFloat(box.max.y)
@@ -134,6 +135,7 @@ public enum ModelAsset {
         wrapper.addChildNode(content)
         return Loaded(
             node: wrapper,
-            size: CGSize(width: boxWidth * scale, height: boxHeight * scale))
+            size: CGSize(width: boxWidth * scale, height: boxHeight * scale),
+            sourceSize: CGSize(width: boxWidth, height: boxHeight))
     }
 }

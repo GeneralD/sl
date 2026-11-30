@@ -25,4 +25,5 @@ public enum Registry {
         + shotEvidenceChecks
         + trainScaleChecks
         + modelConsistChecks
+        + startupClockChecks
 }

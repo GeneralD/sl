@@ -120,6 +120,16 @@ public let allDisplayChecks: [Check] = [
             OverlayGeometry.parentPid(of: getpid()), getppid())
         try expectEqual(OverlayGeometry.parentPid(of: -1), nil)
     },
+    Check("when the process start time is read it lands in the past but within this session") {
+        guard let start = OverlayGeometry.processStartTime() else {
+            try expect(false, "processStartTime returned nil for self")
+            return
+        }
+        let now = Date().timeIntervalSince1970
+        try expect(start <= now, "start \(start) is in the future")
+        try expect(now - start < 3600,
+                   "start \(start) is implausibly old")
+    },
     Check("when a gui ancestor is found it is a non-prohibited app") {
         guard let pid = OverlayGeometry.guiAncestor(of: getpid()) else {
             return

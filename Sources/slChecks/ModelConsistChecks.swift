@@ -148,6 +148,30 @@ public let modelConsistChecks: [Check] = [
             try expect(ModelConsist.chain(cars: []).childNodes.isEmpty)
         }
     },
+    Check("when locoSize is supplied the consist never consults the loco reference") {
+        try MainActor.assumeIsolated {
+            let dir = try writeSCNFixture()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let path = dir.appendingPathComponent("car.scn").path
+            // The reference resolver fails loudly for loco.usdz: if
+            // the locoSize fast path is dropped in a refactor, the
+            // reference parse comes back and this load returns nil
+            // instead of silently paying the parse again (issue #106).
+            var consulted = false
+            let cars = ModelConsist.load(
+                carCount: 2,
+                locoSize: CGSize(width: 200, height: 100)) { name in
+                    if name == "loco.usdz" {
+                        consulted = true
+                        return nil
+                    }
+                    return path
+                }
+            try expectEqual(cars?.count, 2)
+            try expect(consulted == false,
+                       "loco reference was consulted despite locoSize")
+        }
+    },
     Check("when the consist assets cannot be resolved load returns nil") {
         try MainActor.assumeIsolated {
             let cars = ModelConsist.load(carCount: 3,

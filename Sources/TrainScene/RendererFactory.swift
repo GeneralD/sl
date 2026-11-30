@@ -11,6 +11,7 @@ import SLCore
 public enum RendererFactory {
     public static func make(spec: RunSpec, stripWidth: CGFloat,
                             model: ModelAsset.Loaded? = nil,
+                            cars: [ModelConsist.Car]? = nil,
                             dock: [DockZone] = [],
                             laneHeight: CGFloat = OverlayGeometry
                                 .referenceLaneHeight) -> any Renderer {
@@ -20,7 +21,7 @@ public enum RendererFactory {
                 laneHeight: laneHeight)
         }
         return SceneKitRenderer(
-            spec: spec, stripWidth: stripWidth, model: model, dock: dock,
-            laneHeight: laneHeight)
+            spec: spec, stripWidth: stripWidth, model: model, cars: cars,
+            dock: dock, laneHeight: laneHeight)
     }
 }

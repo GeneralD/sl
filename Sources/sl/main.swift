@@ -7,6 +7,27 @@ import TrainScene
 // main.swift: hardening gates, argv→spec dispatch, overlay windows and
 // the frame driver; RunLoop owns the process contract from there.
 
+// SL_PROFILE=1 prints phase marks on stderr (issue #106) — startup is
+// profiled so the slow phase is measured, not guessed. Unset means the
+// clock never exists. `nonisolated(unsafe)`: top-level vars are main-
+// actor-isolated and `note` is called from run-loop callbacks that do
+// not carry the isolation; marks only ever fire on the main thread.
+nonisolated(unsafe) var prof: StartupClock? = ProcessInfo.processInfo
+    .environment[StartupClock.environmentFlag] != nil
+    ? StartupClock(
+        start: OverlayGeometry.processStartTime()
+            ?? Date().timeIntervalSince1970,
+        now: { Date().timeIntervalSince1970 })
+    : nil
+
+/// Emit a profiling mark when `SL_PROFILE` is set; a no-op otherwise.
+func note(_ label: String) {
+    guard let line = prof?.mark(label) else { return }
+    FileHandle.standardError.write(Data("\(line)\n".utf8))
+}
+
+note("entry")
+
 /// Run-scoped UI state shared between the setup block and the frame
 /// driver. `@MainActor` makes it `Sendable`, so the driver's `onFrame`
 /// closure can capture it safely.
@@ -130,6 +151,7 @@ case .failure(let error):
     FileHandle.standardError.write(Data(RunSpec.usage().utf8))
     exit(2)
 }
+note("argv")
 
 if spec.versionRequested {
     print(SLVersion.current)
@@ -175,6 +197,7 @@ case .failure(let refusal):
     FileHandle.standardError.write(Data("sl: \(refusal.message)\n".utf8))
     exit(1)
 }
+note("gates")
 
 // --- Overlay run -------------------------------------------------------
 let code = MainActor.assumeIsolated { () -> Int32 in
@@ -188,31 +211,55 @@ let code = MainActor.assumeIsolated { () -> Int32 in
         FileHandle.standardError.write(Data("sl: no display attached\n".utf8))
         return ExitReason.noDisplay.exitCode
     }
+    note("screens")
 
     // Locomotive preflight: the bundled `loco.usdz` is the default
     // train and `--model` swaps in a custom asset ('loco' is the
     // bundled alias). A missing or unloadable asset — locomotive or
     // the bundled car consist — is a usage error: stderr + exit 2
     // before any window opens. The loaded, design-height-normalized
-    // node is handed to the renderer once.
-    let modelPath = spec.model ?? "loco"
-    let resolvedModel = modelPath == "loco"
-        ? modelAssetURL(named: "loco.usdz")?.path ?? modelPath
-        : modelPath
+    // node is handed to the renderer once. `--all` renders the glyph
+    // train instead, so its model loads are skipped entirely.
     var model: ModelAsset.Loaded?
-    do {
-        model = try ModelAsset.loadTrain(
-            at: resolvedModel,
-            targetHeight: ModelAsset.locomotiveDesignHeight)
-    } catch {
-        FileHandle.standardError.write(Data(
-            "sl: cannot load model '\(modelPath)': \(error)\n".utf8))
-        exit(2)
-    }
-    if spec.cars > 0, ModelConsist.load(carCount: spec.cars) == nil {
-        FileHandle.standardError.write(Data(
-            "sl: cannot load bundled cars\n".utf8))
-        exit(2)
+    var consist: [ModelConsist.Car] = []
+    if !spec.allDisplays {
+        let modelPath = spec.model ?? "loco"
+        let bundledLocoPath = modelAssetURL(named: "loco.usdz")?.path
+        let resolvedModel = modelPath == "loco"
+            ? bundledLocoPath ?? modelPath
+            : modelPath
+        do {
+            model = try ModelAsset.loadTrain(
+                at: resolvedModel,
+                targetHeight: ModelAsset.locomotiveDesignHeight)
+        } catch {
+            FileHandle.standardError.write(Data(
+                "sl: cannot load model '\(modelPath)': \(error)\n".utf8))
+            exit(2)
+        }
+        note("loco")
+        if spec.cars > 0 {
+            // The loaded consist passes through to the renderer so
+            // each bundled asset is parsed once (issue #106). The
+            // bundled loco's raw size doubles as the consist's
+            // proportion reference — reuse it whenever the selected
+            // model resolves to the bundled file: the "loco" alias
+            // AND an explicit --model naming that same path. A
+            // genuinely different custom model still triggers the
+            // bundled loco's own reference parse inside load.
+            let locoSize = URL(fileURLWithPath: resolvedModel)
+                .standardized.path == bundledLocoPath
+                ? model?.sourceSize : nil
+            guard let cars = ModelConsist.load(
+                carCount: spec.cars, locoSize: locoSize)
+            else {
+                FileHandle.standardError.write(Data(
+                    "sl: cannot load bundled cars\n".utf8))
+                exit(2)
+            }
+            consist = cars
+        }
+        note("consist")
     }
 
     // Dock zones the train hops over, in lane-local x — one per
@@ -247,7 +294,8 @@ let code = MainActor.assumeIsolated { () -> Int32 in
     } else {
         let renderer = RendererFactory.make(
             spec: spec, stripWidth: lane.width, model: model,
-            dock: dockZones, laneHeight: laneHeight)
+            cars: consist, dock: dockZones, laneHeight: laneHeight)
+        note("renderer")
         // `--angle` sends the consist diagonally up the screen: the
         // window grows upward by the path's drift so the train stays
         // inside the frame, capped at the screen's own height.
@@ -261,10 +309,12 @@ let code = MainActor.assumeIsolated { () -> Int32 in
         window.contentView = renderer.makeView(
             in: NSRect(origin: .zero, size: window.frame.size),
             spec: spec)
+        note("view")
         window.alphaValue = 0
         window.orderFrontRegardless()
         window.setStealth(spec.stealth)
         ui.windows.append(window)
+        note("window")
         base = RendererDriver(renderer: renderer)
     }
 
