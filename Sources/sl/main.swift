@@ -224,8 +224,9 @@ let code = MainActor.assumeIsolated { () -> Int32 in
     var consist: [ModelConsist.Car] = []
     if !spec.allDisplays {
         let modelPath = spec.model ?? "loco"
+        let bundledLocoPath = modelAssetURL(named: "loco.usdz")?.path
         let resolvedModel = modelPath == "loco"
-            ? modelAssetURL(named: "loco.usdz")?.path ?? modelPath
+            ? bundledLocoPath ?? modelPath
             : modelPath
         do {
             model = try ModelAsset.loadTrain(
@@ -241,11 +242,16 @@ let code = MainActor.assumeIsolated { () -> Int32 in
             // The loaded consist passes through to the renderer so
             // each bundled asset is parsed once (issue #106). The
             // bundled loco's raw size doubles as the consist's
-            // proportion reference — a custom --model still needs the
-            // bundled loco's box, so it resolves loco.usdz itself.
+            // proportion reference — reuse it whenever the selected
+            // model resolves to the bundled file: the "loco" alias
+            // AND an explicit --model naming that same path. A
+            // genuinely different custom model still triggers the
+            // bundled loco's own reference parse inside load.
+            let locoSize = URL(fileURLWithPath: resolvedModel)
+                .standardized.path == bundledLocoPath
+                ? model?.sourceSize : nil
             guard let cars = ModelConsist.load(
-                carCount: spec.cars,
-                locoSize: modelPath == "loco" ? model?.sourceSize : nil)
+                carCount: spec.cars, locoSize: locoSize)
             else {
                 FileHandle.standardError.write(Data(
                     "sl: cannot load bundled cars\n".utf8))

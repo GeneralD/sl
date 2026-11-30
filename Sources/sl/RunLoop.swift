@@ -176,11 +176,13 @@ public enum RunLoop {
 
         // One MainActor-isolated tick (Sendable, so the @Sendable timer
         // block can capture it): returns false once the run is over.
-        var firstFrameNoted = false
+        var firstTickNoted = false
         let step: @MainActor () -> Bool = {
-            if !firstFrameNoted {
-                firstFrameNoted = true
-                note("first-frame")
+            if !firstTickNoted {
+                firstTickNoted = true
+                // The first pacing tick, not the first painted frame —
+                // SceneKit renders on its own cycle after onFrame.
+                note("first-tick")
             }
             let t = Date().timeIntervalSince(start)
             let reason: ExitReason?

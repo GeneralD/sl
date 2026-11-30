@@ -231,7 +231,14 @@ public final class SceneKitRenderer: Renderer {
         scene.rootNode.addChildNode(train)
         self.train = train
         baseScale = train.scale
-        locoMaterials = Self.materials(of: train)
+        // Cloned consist cars share material objects — dedupe by
+        // identity or a shared material is resprayed once per clone:
+        // the second visit sees the first visit's CGImage contents,
+        // misses the URL-keyed cache, and renders the atlas again.
+        var seenMaterials = Set<ObjectIdentifier>()
+        locoMaterials = Self.materials(of: train).filter {
+            seenMaterials.insert(ObjectIdentifier($0)).inserted
+        }
         if let livery = spec.livery { applyLivery(livery, to: scene) }
         // Wheelwork reads the wrapper's final scale, so it must init
         // after `locoScale` landed and the node sits in the scene.
@@ -334,8 +341,9 @@ public final class SceneKitRenderer: Renderer {
                    livery.matte {
                     mattify(material)
                 }
-            } else if let key = Self.cacheKey(of: contents),
-                      !failed.contains(key) {
+            } else {
+                let key = Self.cacheKey(of: contents)
+                guard !failed.contains(key) else { continue }
                 // Respray once per atlas, not per material: USDZ hands
                 // every material its own URL struct for the SAME atlas,
                 // so an object-identity key re-rendered the texture per
@@ -359,13 +367,14 @@ public final class SceneKitRenderer: Renderer {
     }
 
     /// Cache key for a material's diffuse contents: `URL` by value
-    /// (every material sharing the atlas hits one entry), any other
-    /// object by identity. Value types that bridge to a fresh object
-    /// per material — strings, data — return nil and skip the respray
-    /// like the identity-keyed version did.
-    private static func cacheKey(of contents: Any) -> AnyHashable? {
+    /// (every material sharing the atlas hits one entry), every other
+    /// contents object by identity — shared images dedupe, while
+    /// value-type contents (`String`, `Data`) bridge to a fresh object
+    /// per material, get a distinct key, and are skipped by `ciImage`
+    /// when it cannot decode them.
+    private static func cacheKey(of contents: Any) -> AnyHashable {
         if let url = contents as? URL { return AnyHashable(url) }
-        return (contents as? AnyObject).map { AnyHashable(ObjectIdentifier($0)) }
+        return AnyHashable(ObjectIdentifier(contents as AnyObject))
     }
 
     /// Matte-black dimensionality: a near-black body loses its diffuse

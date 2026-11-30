@@ -61,7 +61,7 @@ public enum ModelAsset {
     /// (the consist's proportion math) read it off the returned scene
     /// instead of paying a second parse of the same file (issue #106).
     @MainActor
-    public static func parse(at path: String) throws -> SCNScene {
+    static func parse(at path: String) throws -> SCNScene {
         let url = URL(fileURLWithPath: path)
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw LoadError.missingFile
@@ -105,8 +105,8 @@ public enum ModelAsset {
     /// the trajectory pose into it every frame), so the wrapper
     /// carries only scale.
     @MainActor
-    public static func normalized(_ scene: SCNScene,
-                                  targetHeight: CGFloat) throws -> Loaded {
+    static func normalized(_ scene: SCNScene,
+                           targetHeight: CGFloat) throws -> Loaded {
         let box = scene.rootNode.boundingBox
         let minX = CGFloat(box.min.x), maxX = CGFloat(box.max.x)
         let minY = CGFloat(box.min.y), maxY = CGFloat(box.max.y)
